@@ -1,0 +1,304 @@
+"""Buscador personal de prácticas. Python 3.11+, sin dependencias externas."""
+from __future__ import annotations
+
+import argparse
+from dataclasses import asdict, dataclass
+from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
+from hashlib import sha256
+from html import escape, unescape
+from html.parser import HTMLParser
+import json
+import os
+from pathlib import Path
+import re
+import smtplib
+import ssl
+import sys
+import unicodedata
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode, urlsplit, urlunsplit, parse_qsl
+from urllib.request import Request, urlopen
+
+ROOT = Path(__file__).resolve().parent
+BOGOTA = timezone(timedelta(hours=-5))
+
+
+def norm(value):
+    return ''.join(c for c in unicodedata.normalize('NFKD', value.lower()) if not unicodedata.combining(c))
+
+
+class PlainText(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.parts = []
+
+    def handle_data(self, data):
+        self.parts.append(data)
+
+
+def plain(value):
+    parser = PlainText()
+    parser.feed(value or '')
+    return re.sub(r'\s+', ' ', unescape(' '.join(parser.parts))).strip()
+
+
+def fetch(url):
+    req = Request(url, headers={'User-Agent': 'PersonalInternshipFinder/1.0', 'Accept': 'application/json'})
+    with urlopen(req, timeout=35) as response:
+        return json.load(response)
+
+
+def safe_url(value):
+    return value if urlsplit(value).scheme in ('http', 'https') else ''
+
+
+def canonical(url):
+    parts = urlsplit(url)
+    query = [(k, v) for k, v in parse_qsl(parts.query) if not k.startswith('utm_') and k not in ('ref', 'source')]
+    return urlunsplit((parts.scheme, parts.netloc.lower(), parts.path.rstrip('/'), urlencode(query), ''))
+
+
+@dataclass
+class Job:
+    title: str
+    company: str
+    url: str
+    description: str
+    location: str
+    salary: str
+    published: str
+    source: str
+    remote: bool = False
+    internship: bool = False
+
+    @property
+    def keys(self):
+        # Dos claves: misma URL y mismo cargo/empresa publicado en otro portal.
+        return [sha256(canonical(self.url).encode()).hexdigest(),
+                sha256(norm(self.company + '|' + self.title).encode()).hexdigest()]
+
+
+def remotive():
+    jobs = fetch('https://remotive.com/api/remote-jobs?category=software-dev')['jobs']
+    return [Job(j['title'], j['company_name'], j['url'], plain(j.get('description')),
+                j.get('candidate_required_location', ''), j.get('salary', ''),
+                j.get('publication_date', ''), 'Remotive', True, j.get('job_type') == 'internship') for j in jobs]
+
+
+def google_jobs(query, key):
+    response = fetch('https://serpapi.com/search.json?' + urlencode({
+        'engine': 'google_jobs', 'q': query, 'gl': 'co', 'hl': 'es', 'api_key': key}))
+    if response.get('error'):
+        # No imprimir respuesta ni URL: pueden contener credenciales.
+        raise ValueError('El proveedor devolvió un error; revisa clave/cuota en su panel.')
+    jobs = []
+    for j in response.get('jobs_results', []):
+        options = j.get('apply_options') or []
+        url = next((safe_url(o.get('link', '')) for o in options if safe_url(o.get('link', ''))), '')
+        if not url:
+            continue
+        info = j.get('detected_extensions') or {}
+        jobs.append(Job(j.get('title', ''), j.get('company_name', ''), url,
+                        plain(j.get('description')), j.get('location', ''), info.get('salary', ''),
+                        info.get('posted_at', ''), 'Google Jobs / SerpApi', bool(info.get('work_from_home')),
+                        norm(info.get('schedule_type', '')) in ('internship', 'practicas', 'pasantia')))
+    return jobs
+
+
+def evaluate(job, profile):
+    title, desc, loc = norm(job.title), norm(job.description), norm(job.location)
+    all_text = title + ' ' + desc
+    if re.search(r'\b(senior|sr\.?|lead|principal|manager|gerente)\b', title):
+        return None
+    if not job.internship and not re.search(r'\b(practicante|practica|practicas|pasante|pasantia|aprendiz|intern|internship|trainee)\b', title):
+        return None
+    if not re.search(r'\b(software|sistemas|programacion|desarrollo|developer|backend|back.end|full.stack|frontend|engineering)\b', title):
+        return None
+    if 'engineering' in title and not re.search(r'\b(software|backend|frontend|full.stack|java|python|javascript)\b', all_text):
+        return None
+    if re.search(r'\b(unpaid|non.paid|no remunerad[ao]s?|sin remuneracion|sin pago|ad honorem)\b', all_text):
+        return None
+    # No inferir años de experiencia a partir de una mención de la empresa.
+    if re.search(r'(?:minimum|at least|minimo|minima)\s+[2-9]\s+(?:years|anos)\s+(?:of\s+)?(?:experience|experiencia)', desc):
+        return None
+    remote = job.remote or bool(re.search(r'\b(remoto|remote|teletrabajo|desde casa)\b', loc))
+    if not remote or re.search(r'\b(hybrid|hibrid[ao]|presencial|on.site)\b', loc):
+        return None
+    # Una descripción puede mencionar viajes u oficinas: advertir sin inventar compatibilidad.
+    broad = bool(re.search(r'\b(colombia|worldwide|anywhere|global|latam|latin america|south america|america latina)\b', loc))
+    unknown = not loc or bool(re.fullmatch(r'(remote|remoto|work from home|teletrabajo)', loc.strip()))
+    if not broad and not unknown:
+        return None
+    if re.search(r'\b(us.only|usa.only|united states only|must (?:reside|be based) in (?:the )?(?:us|uk)|solo (?:mexico|argentina|chile))\b', desc):
+        return None
+    if job.published:
+        try:
+            date = datetime.fromisoformat(job.published.replace('Z', '+00:00'))
+            if date.tzinfo is None:
+                date = date.replace(tzinfo=timezone.utc)
+            if date < datetime.now(timezone.utc) - timedelta(days=profile['max_age_days']):
+                return None
+        except ValueError:
+            match = re.search(r'(\d+)\s*(days?|dias?|weeks?|semanas?|months?|meses|mes)\b', norm(job.published))
+            if match:
+                unit = match.group(2)
+                days = int(match.group(1)) * (7 if unit.startswith(('week', 'semana')) else 30 if unit.startswith(('month', 'mes')) else 1)
+                if days > profile['max_age_days']:
+                    return None
+    skills = [s for s in profile['skills'] if re.search(r'(?<!\w)' + re.escape(norm(s)) + r'(?!\w)', all_text)]
+    payment = job.salary.strip()
+    if not payment and re.search(r'\b(paid internship|remunerad[ao]|apoyo de sostenimiento|auxilio de practica)\b', all_text):
+        payment = 'Anuncio menciona remuneración; monto por confirmar'
+    notes = ['Vigencia y condiciones pendientes de confirmar en el anuncio original.']
+    if not broad:
+        notes.append('Ubicación permitida sin especificar: confirmar que acepten trabajar desde Colombia.')
+    if re.search(r'\b(hybrid|hibrid[ao]|presencial|on.site)\b', desc):
+        notes.append('El texto menciona presencialidad o modalidad híbrida: confirmar antes de postular.')
+    if 'convenio' in desc or 'aval' in desc or 'contrato de aprendizaje' in desc:
+        notes.append('Revisar aval universitario/convenio o contrato de aprendizaje solicitado.')
+    if re.search(r'\b(trainee)\b', title):
+        notes.append('Confirmar que este puesto pueda servir como práctica profesional.')
+    return {'job': asdict(job), 'score': len(skills) * 2 + (5 if broad else 0) + (4 if payment else 0),
+            'skills': skills, 'payment': payment or 'Remuneración no publicada', 'paid': bool(payment), 'notes': notes}
+
+
+def select(jobs, profile, seen):
+    matches = []
+    for job in jobs:
+        if not safe_url(job.url) or any(key in seen for key in job.keys):
+            continue
+        result = evaluate(job, profile)
+        if result:
+            matches.append((job, result))
+    matches.sort(key=lambda pair: (pair[1]['paid'], pair[1]['score']), reverse=True)
+    selected, batch_keys = [], set()
+    for job, result in matches:
+        if any(key in batch_keys for key in job.keys):
+            continue
+        selected.append((job, result))
+        batch_keys.update(job.keys)
+        if len(selected) >= profile['max_results']:
+            break
+    return selected
+
+
+def render(results, warnings, date):
+    lines = [f'Pasantías remotas — {date}', '',
+             'Perfil: Ingeniería de Sistemas, materias finalizadas, remoto desde Colombia.',
+             'Selección automática: confirma vigencia, remuneración y elegibilidad antes de postular.', '']
+    if not results:
+        lines.append('Hoy no se encontraron ofertas nuevas que pasaran los filtros en las fuentes disponibles.')
+    for paid, label in ((True, 'Remuneración indicada en el anuncio'), (False, 'Remuneración por confirmar')):
+        group = [r for _, r in results if r['paid'] == paid]
+        if not group:
+            continue
+        lines.extend(['', label.upper()])
+        for result in group:
+            j = result['job']
+            lines.extend(['', f"{j['title']} — {j['company']}",
+                          f"Ubicación anunciada: {j['location'] or 'No especificada'}",
+                          f"Pago: {result['payment']}",
+                          'Coincidencias: ' + (', '.join(result['skills']) or 'Área y nivel de práctica'),
+                          f"Publicación: {j['published'] or 'No informada'} | Fuente: {j['source']}",
+                          ' '.join(result['notes']), j['url']])
+    if warnings:
+        lines.extend(['', 'COBERTURA DE ESTA EJECUCIÓN', *warnings])
+    lines.extend(['', 'No se realizan postulaciones automáticas.'])
+    text = '\n'.join(lines)
+    content = '\n'.join(f'<a href="{escape(line, quote=True)}">Abrir oferta</a>'
+                        if line.startswith(('https://', 'http://')) and safe_url(line) else escape(line) for line in lines)
+    html = '<html lang="es"><meta charset="utf-8"><body><pre style="white-space:pre-wrap;font:16px/1.6 system-ui">' + content + '</pre></body></html>'
+    return text, html
+
+
+def send_email(text, html):
+    required = ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASSWORD', 'MAIL_TO']
+    missing = [name for name in required if not os.environ.get(name)]
+    if missing:
+        raise ValueError('Faltan variables: ' + ', '.join(missing))
+    recipients = [s.strip() for s in os.environ['MAIL_TO'].split(',') if s.strip()]
+    msg = EmailMessage()
+    msg['Subject'] = text.splitlines()[0]
+    msg['From'] = os.environ.get('MAIL_FROM') or os.environ['SMTP_USER']
+    msg['To'] = ', '.join(recipients)
+    msg.set_content(text)
+    msg.add_alternative(html, subtype='html')
+    host, port = os.environ['SMTP_HOST'], int(os.environ.get('SMTP_PORT') or '465')
+    context = ssl.create_default_context()
+    client = smtplib.SMTP_SSL(host, port, timeout=40, context=context) if port == 465 else smtplib.SMTP(host, port, timeout=40)
+    with client as smtp:
+        if port != 465:
+            smtp.starttls(context=context)
+        smtp.login(os.environ['SMTP_USER'], os.environ['SMTP_PASSWORD'])
+        refused = smtp.send_message(msg, to_addrs=recipients)
+        if refused:
+            raise ValueError('El servidor rechazó al menos un destinatario; revisa la configuración. Puede haber entrega parcial.')
+
+
+def save_state(path, seen, results):
+    for job, _ in results:
+        for key in job.keys:
+            seen[key] = datetime.now(timezone.utc).isoformat()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix('.tmp')
+    temporary.write_text(json.dumps(seen, indent=2) + '\n', encoding='utf-8')
+    temporary.replace(path)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--send', action='store_true', help='Enviar correo y actualizar historial tras entrega SMTP')
+    parser.add_argument('--demo', action='store_true', help='Datos ficticios para probar sin internet ni credenciales')
+    args = parser.parse_args()
+    if args.demo and args.send:
+        parser.error('No se permite enviar datos de demostración.')
+    profile = json.loads((ROOT / 'profile.json').read_text(encoding='utf-8'))
+    path = ROOT / 'data/seen.json'
+    seen = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+    jobs, warnings, successes = [], [], 0
+    if args.demo:
+        jobs = [Job('Practicante backend Java (DEMO)', 'Empresa ficticia', 'https://example.com/practica',
+                    'Java Spring Boot Docker. Práctica remunerada con aval universitario.',
+                    'Colombia, remoto', 'COP 1.500.000/mes (FICTICIO)', '', 'Demostración', True)]
+        successes = 1
+        warnings.append('DEMOSTRACIÓN: esta oferta es ficticia y no acepta postulaciones.')
+    else:
+        providers = [('Remotive', remotive)]
+        key = os.environ.get('SERPAPI_KEY')
+        if key:
+            providers += [(f'Google Jobs consulta {i + 1}', lambda q=q: google_jobs(q, key)) for i, q in enumerate(profile['queries'])]
+        else:
+            warnings.append('Google Jobs no configurado: cobertura limitada a Remotive, que puede tener pocas prácticas para Colombia.')
+        for name, provider in providers:
+            try:
+                jobs.extend(provider())
+                successes += 1
+            except (HTTPError, URLError, TimeoutError, ValueError, KeyError, OSError):
+                warnings.append(f'{name}: no disponible. No se interpreta el fallo como ausencia de ofertas.')
+    if not successes:
+        # No enviar un falso informe de "sin ofertas".
+        raise ValueError('Fallaron todas las fuentes. Revisa la ejecución en Actions. ' + ' '.join(warnings))
+    results = select(jobs, profile, seen)
+    text, html = render(results, warnings, datetime.now(BOGOTA).strftime('%Y-%m-%d'))
+    output = ROOT / 'output'
+    output.mkdir(exist_ok=True)
+    (output / 'resumen.txt').write_text(text, encoding='utf-8')
+    (output / 'resumen.html').write_text(html, encoding='utf-8')
+    if args.send:
+        send_email(text, html)
+        save_state(path, seen, results)
+        print(f'Correo aceptado por SMTP. Ofertas: {len(results)}. Historial actualizado.')
+    else:
+        print(f'Vista previa lista: {output / "resumen.html"}. Ofertas: {len(results)}. No se envió correo ni se cambió el historial.')
+    for warning in warnings:
+        print(warning)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (ValueError, OSError, smtplib.SMTPException):
+        # Las excepciones HTTP/SMTP pueden incluir URL con claves, respuestas o correos.
+        print('ERROR: ejecución incompleta. Revisa conectividad, secretos y cuota del proveedor. No se confirma entrega.', file=sys.stderr)
+        sys.exit(1)
