@@ -75,8 +75,10 @@ class Job:
     @property
     def keys(self):
         # Dos claves: misma URL y mismo cargo/empresa publicado en otro portal.
-        return [sha256(canonical(self.url).encode()).hexdigest(),
-                sha256(norm(self.company + '|' + self.title).encode()).hexdigest()]
+        keys = [sha256(canonical(self.url).encode()).hexdigest()]
+        if self.company not in ('Empresa por confirmar', 'Empresa no publicada', 'Empresa en el anuncio'):
+            keys.append(sha256(norm(self.company + '|' + self.title).encode()).hexdigest())
+        return keys
 
 
 def remotive():
@@ -113,11 +115,11 @@ def evaluate(job, profile):
         return None
     if not job.internship and not re.search(r'\b(practicante|practica|practicas|pasante|pasantia|aprendiz|intern|internship|trainee)\b', title):
         return None
-    if not re.search(r'\b(software|sistemas|programacion|desarrollo|developer|backend|back.end|full.stack|frontend|engineering)\b', title):
+    if not re.search(r'\b(software|sistemas|informatica|ciencia de datos|programacion|desarrollo|developer|backend|back.end|full.stack|frontend|engineering)\b', title):
         return None
     if 'engineering' in title and not re.search(r'\b(software|backend|frontend|full.stack|java|python|javascript)\b', all_text):
         return None
-    if re.search(r'\b(unpaid|non.paid|no remunerad[ao]s?|sin remuneracion|sin pago|ad honorem)\b', all_text):
+    if re.search(r'\b(unpaid|non.paid|no remunerad[ao]s?|sin remuneracion|sin pago|ad honorem|no remoto|not remote)\b', all_text):
         return None
     # No inferir años de experiencia a partir de una mención de la empresa.
     if re.search(r'(?:minimum|at least|minimo|minima)\s+[2-9]\s+(?:years|anos)\s+(?:of\s+)?(?:experience|experiencia)', desc):
@@ -151,16 +153,28 @@ def evaluate(job, profile):
     if not payment and re.search(r'\b(paid internship|remunerad[ao]|apoyo de sostenimiento|auxilio de practica)\b', all_text):
         payment = 'Anuncio menciona remuneración; monto por confirmar'
     notes = ['Vigencia y condiciones pendientes de confirmar en el anuncio original.']
+    if 'índice de Google' in job.source:
+        notes.append('Preselección basada en título y fragmento indexado; el anuncio completo no fue consultado.')
     if not broad:
         notes.append('Ubicación permitida sin especificar: confirmar que acepten trabajar desde Colombia.')
     if re.search(r'\b(hybrid|hibrid[ao]|presencial|on.site)\b', desc):
         notes.append('El texto menciona presencialidad o modalidad híbrida: confirmar antes de postular.')
+    if re.search(r'(?:remoto|remote)\s+(?:desde|from)\s+(?:medellin|bogota|cali|barranquilla|bucaramanga)', desc):
+        notes.append('El anuncio vincula el trabajo remoto a otra ciudad: confirmar que permita trabajar desde Tunja.')
     if 'convenio' in desc or 'aval' in desc or 'contrato de aprendizaje' in desc:
         notes.append('Revisar aval universitario/convenio o contrato de aprendizaje solicitado.')
     if re.search(r'\b(trainee)\b', title):
         notes.append('Confirmar que este puesto pueda servir como práctica profesional.')
     return {'job': asdict(job), 'score': len(skills) * 2 + (5 if broad else 0) + (4 if payment else 0),
             'skills': skills, 'payment': payment or 'Remuneración no publicada', 'paid': bool(payment), 'notes': notes}
+
+
+def additional_providers(profile):
+    from sources import public_board, getonbrd
+    providers = [(c['name'], lambda c=c: public_board(c, Job, plain)) for c in profile.get('public_boards', [])]
+    if profile.get('getonbrd_enabled'):
+        providers.append(('Get on Board', lambda: getonbrd(Job, plain)))
+    return providers
 
 
 def select(jobs, profile, seen):
@@ -264,16 +278,25 @@ def main():
         successes = 1
         warnings.append('DEMOSTRACIÓN: esta oferta es ficticia y no acepta postulaciones.')
     else:
-        providers = [('Remotive', remotive)]
+        providers = [('Remotive', remotive)] + additional_providers(profile)
         key = os.environ.get('SERPAPI_KEY')
         if key:
+            from sources import portal_search
+            providers += [(c['name'] + ' / índice Google', lambda c=c: portal_search(c, key, fetch, Job, plain))
+                          for c in profile.get('search_portals', [])]
             providers += [(f'Google Jobs consulta {i + 1}', lambda q=q: google_jobs(q, key)) for i, q in enumerate(profile['queries'])]
         else:
-            warnings.append('Google Jobs no configurado: cobertura limitada a Remotive, que puede tener pocas prácticas para Colombia.')
+            portals = ', '.join(c['name'] for c in profile.get('search_portals', []))
+            warnings.append(f'Búsqueda indexada pendiente de SERPAPI_KEY: {portals or "portales adicionales"}. Google Jobs también está pendiente. No se consultaron esas fuentes mediante Google.')
         for name, provider in providers:
             try:
-                jobs.extend(provider())
+                response = provider()
+                found = response.jobs if hasattr(response, 'jobs') else response
+                jobs.extend(found)
                 successes += 1
+                warnings.append(f'{name}: consulta completada; {len(found)} anuncios extraídos antes de aplicar filtros e historial.')
+                if hasattr(response, 'warnings'):
+                    warnings.extend(f'{name}: {warning}' for warning in response.warnings)
             except (HTTPError, URLError, TimeoutError, ValueError, KeyError, OSError):
                 warnings.append(f'{name}: no disponible. No se interpreta el fallo como ausencia de ofertas.')
     if not successes:

@@ -3,6 +3,61 @@
   "max_results": 8,
   "max_age_days": 45,
   "skills": ["java", "spring", "python", "flask", "fastapi", "javascript", "node.js", "react", "mysql", "postgresql", "docker", "git", "microservicios"],
+  "getonbrd_enabled": true,
+  "public_boards": [
+    {
+      "name": "Magneto",
+      "domain": "www.magneto365.com",
+      "detail_path": "/co/empleos/",
+      "max_details": 8,
+      "listings": [
+        "https://www.magneto365.com/co/trabajos/buscar/remoto/software-informatica-y-telecomunicaciones",
+        "https://www.magneto365.com/co/trabajos/ofertas-empleo-de-practicante"
+      ]
+    },
+    {
+      "name": "El Empleo",
+      "domain": "www.elempleo.com",
+      "detail_path": "/co/ofertas-trabajo/",
+      "max_details": 8,
+      "listings": [
+        "https://www.elempleo.com/co/ofertas-empleo/trabajo-practicante-de-ingenieria-de-sistemas/remoto",
+        "https://www.elempleo.com/co/ofertas-empleo/trabajo-aprendiz-de-desarrollo-de-software/remoto"
+      ]
+    }
+  ],
+  "search_portals": [
+    {
+      "name": "LinkedIn",
+      "hosts": ["www.linkedin.com", "co.linkedin.com", "linkedin.com"],
+      "detail_patterns": ["/jobs/view/[^/]+"],
+      "query": "site:linkedin.com/jobs/view/ (practicante OR pasante OR intern) (software OR sistemas OR backend) (remoto OR remote) Colombia"
+    },
+    {
+      "name": "Computrabajo",
+      "hosts": ["co.computrabajo.com"],
+      "detail_patterns": ["/ofertas-de-trabajo/oferta-de-trabajo-de-"],
+      "query": "site:co.computrabajo.com/ofertas-de-trabajo/ (practicante OR pasante OR aprendiz) (software OR sistemas OR desarrollo) remoto"
+    },
+    {
+      "name": "Magneto",
+      "hosts": ["www.magneto365.com", "magneto365.com"],
+      "detail_patterns": ["/co/empleos/[^/]+-[0-9]+$"],
+      "query": "site:magneto365.com/co/empleos/ (practicante OR pasante OR aprendiz) (software OR sistemas OR desarrollo) remoto"
+    },
+    {
+      "name": "El Empleo",
+      "hosts": ["www.elempleo.com", "elempleo.com"],
+      "detail_patterns": ["/co/ofertas-trabajo/[^/]+-[0-9]+$"],
+      "query": "site:elempleo.com/co/ofertas-trabajo/ (practicante OR pasante OR aprendiz) (software OR sistemas OR desarrollo) remoto"
+    },
+    {
+      "name": "Indeed",
+      "hosts": ["co.indeed.com", "www.indeed.com", "indeed.com"],
+      "detail_patterns": ["^/viewjob$", "^/rc/clk$"],
+      "query": "site:co.indeed.com/viewjob (practicante OR pasante OR intern) (software OR sistemas OR desarrollo) remoto Colombia"
+    }
+  ],
   "queries": [
     "practicante desarrollo software remoto Colombia",
     "pasantía ingeniería sistemas remoto Colombia",

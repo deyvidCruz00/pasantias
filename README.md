@@ -2,7 +2,7 @@
 
 Sistema independiente de Codex: Python consulta fuentes de empleo, filtra prácticas remotas compatibles con Colombia, evita repetir ofertas ya enviadas y entrega un resumen por correo. GitHub Actions ejecuta el programa en la nube cada día a las 08:00 de Colombia; el inicio puede retrasarse por disponibilidad de GitHub.
 
-Estado: código listo para configurar y probar en tu cuenta. No está desplegado ni tiene credenciales de correo. No requiere OpenAI ni suscripciones de IA.
+Desplegado en GitHub Actions. El remitente, destinatario y credenciales de envío se configuran con secretos del repositorio. No requiere OpenAI ni suscripciones de IA. El correo informa cuáles fuentes se consultaron realmente, los fallos y las conexiones pendientes.
 
 ## Prueba local sin cuentas
 
@@ -32,17 +32,26 @@ python main.py
 | `SMTP_USER` | Cuenta remitente |
 | `SMTP_PASSWORD` | Credencial de envío del proveedor, por ejemplo contraseña de aplicación de Gmail |
 | `MAIL_FROM` | Dirección remitente autorizada; si se omite, usa `SMTP_USER` |
-| `MAIL_TO` | Los dos destinatarios separados por coma, sin espacios obligatorios |
-| `SERPAPI_KEY` | Opcional; clave propia de SerpApi para buscar también en Google Jobs |
+| `MAIL_TO` | Destinatario del resumen; admite varias direcciones separadas por coma |
+| `SERPAPI_KEY` | Activa búsquedas por portal en LinkedIn, Computrabajo, Magneto, El Empleo e Indeed, además de Google Jobs |
 
-Los destinatarios solicitados se conservan en `local-settings.json` (ignorado por Git), para copiarlos a `MAIL_TO`; no es un archivo que el programa cargue automáticamente. No subas ese archivo, tu CV ni contraseñas al repositorio. Introduce credenciales directamente en los secretos de GitHub.
+No subas tu CV ni contraseñas al repositorio. Introduce destinatarios y credenciales directamente en los secretos de GitHub. `local-settings.json`, si existe en una copia local, no se carga automáticamente y está ignorado por Git.
 
 Para Gmail: activa verificación en dos pasos y, si tu cuenta lo admite, genera una contraseña de aplicación para este servicio. No uses la contraseña normal de Gmail. La cuenta remitente puede ser una de las cuentas receptoras; confirma cuál quieres usar antes de configurarla.
 
 ## Fuentes y alcance
 
 - **Remotive**: API pública sin clave. Se consulta una vez por ejecución, conservando su nombre y enlace de origen. Su API publica con retraso y puede tener muy pocas prácticas para Colombia.
-- **Google Jobs vía SerpApi**: opcional, amplía la cobertura con tres búsquedas por ejecución. Requiere cuenta y clave. Consulta cuota y precio antes de habilitarlo; no se contrata ningún plan automáticamente. Google Jobs agrega ofertas de distintos portales: no equivale a una integración directa con cada uno.
+- **Magneto**: dos listados públicos y hasta ocho detalles de prácticas relevantes, leídos mediante datos estructurados JobPosting. Solo páginas canónicas sin parámetros. No cubre todas las ofertas del portal.
+- **El Empleo**: dos listados de prácticas remotas y hasta ocho detalles relevantes con datos estructurados JobPosting. No cubre todo el portal.
+- **Get on Board**: API pública, primera página para “practicante”; respeta las restricciones de país y modalidad publicadas.
+- **LinkedIn, Computrabajo e Indeed**: descubrimiento a través del índice de Google usando SerpApi. No inicia sesión ni extrae directamente esas plataformas. Solo admite enlaces de anuncios individuales en los dominios esperados, excluye páginas de búsqueda y señala que el fragmento indexado no verifica el contenido completo ni su vigencia. No se infiere modalidad remota ni país a partir de las palabras de la consulta.
+- **Magneto y El Empleo vía Google**: búsqueda adicional que complementa los listados públicos.
+- **Google Jobs vía SerpApi**: tres búsquedas adicionales con resultados estructurados.
+
+Para activar la cobertura indexada, crea una cuenta en SerpApi y guarda su clave como `SERPAPI_KEY` en Settings > Secrets and variables > Actions. No compartas la clave en el chat ni en archivos del repositorio. Consulta cuota y precio antes de habilitarla: la configuración actual hace **ocho solicitudes por ejecución** (cinco portales y tres Google Jobs), aproximadamente 240–248 al mes con una ejecución diaria; las ejecuciones manuales también consumen cuota. No se contrata ningún plan automáticamente. Sin clave, el correo indica que esa búsqueda está pendiente; LinkedIn, Computrabajo e Indeed no se presentan como consultados.
+
+`profile.json` permite modificar listados, límite de detalles, dominios y consultas. Los índices pueden omitir vacantes o conservar anuncios cerrados. Las consultas públicas detectan respuestas sin enlaces o detalles reconocibles y las reportan como fallos de cobertura. Se descartan anuncios estructurados con `validThrough` vencido.
 
 Los filtros de `profile.json` están orientados a prácticas de desarrollo, backend y full stack para un estudiante con materias finalizadas. No incluye vacantes junior generales. Se excluyen cargos senior, ofertas explícitamente sin pago y ubicaciones remotas restringidas a otros países. Cuando la ubicación solo dice “Remote”, se advierte que la elegibilidad desde Colombia está pendiente. El anuncio puede contener restricciones adicionales que los filtros no identifiquen.
 
@@ -56,6 +65,8 @@ GitHub Actions está sujeto a los límites y condiciones de tu cuenta. Un reposi
 
 - Remotive: https://github.com/remotive-com/remote-jobs-api
 - Google Jobs / SerpApi: https://serpapi.com/google-jobs-api
+- Búsqueda web por portal / SerpApi: https://serpapi.com/organic-results
+- Magneto, páginas canónicas: https://www.magneto365.com/llms.txt
 - Horarios de GitHub Actions: https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule
 - Secretos de GitHub Actions: https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets
 - Contraseñas de aplicación de Google: https://support.google.com/accounts/answer/185833

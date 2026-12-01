@@ -63,6 +63,7 @@ class MatchingTests(unittest.TestCase):
             (root / 'data').mkdir()
             (root / 'data/seen.json').write_text('{}')
             with patch.object(main, 'ROOT', root), patch.object(main, 'remotive', return_value=[job()]), \
+                 patch.object(main, 'additional_providers', return_value=[]), \
                  patch.object(main, 'send_email', side_effect=smtplib.SMTPException('failed')), \
                  patch.dict(os.environ, {'SERPAPI_KEY': ''}), patch('sys.argv', ['main.py', '--send']):
                 with self.assertRaises(smtplib.SMTPException):
@@ -71,6 +72,7 @@ class MatchingTests(unittest.TestCase):
 
     def test_all_sources_failed_does_not_send_empty_success(self):
         with patch.object(main, 'remotive', side_effect=OSError('offline')), \
+             patch.object(main, 'additional_providers', return_value=[]), \
              patch.object(main, 'send_email') as send, patch.dict(os.environ, {'SERPAPI_KEY': ''}), \
              patch('sys.argv', ['main.py', '--send']):
             with self.assertRaises(ValueError):
