@@ -201,6 +201,9 @@ def portal_search(config, key, fetch, make_job, plain):
         'engine': 'google', 'q': config['query'], 'gl': 'co', 'hl': 'es', 'api_key': key,
         'tbs': 'qdr:m'}))
     if response.get('error'):
+        if (response.get('search_metadata', {}).get('status') == 'Success'
+                and response['error'] == "Google hasn't returned any results for this query."):
+            return SourceResult(warnings=['Sin coincidencias indexadas para esta consulta; no implica ausencia de ofertas en todo el portal.'])
         raise ValueError('Búsqueda no disponible')
     if 'organic_results' not in response and not response.get('search_information', {}).get('organic_results_state'):
         raise ValueError('Respuesta sin estado de búsqueda')

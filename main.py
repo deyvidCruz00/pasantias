@@ -92,6 +92,9 @@ def google_jobs(query, key):
     response = fetch('https://serpapi.com/search.json?' + urlencode({
         'engine': 'google_jobs', 'q': query, 'gl': 'co', 'hl': 'es', 'api_key': key}))
     if response.get('error'):
+        if (response.get('search_metadata', {}).get('status') == 'Success'
+                and response['error'] == "Google hasn't returned any results for this query."):
+            return []
         # No imprimir respuesta ni URL: pueden contener credenciales.
         raise ValueError('El proveedor devolvió un error; revisa clave/cuota en su panel.')
     jobs = []

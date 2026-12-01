@@ -8,6 +8,25 @@ import sources
 
 
 class SourceTests(unittest.TestCase):
+    def test_no_results_response_is_not_a_provider_failure(self):
+        response = {'search_metadata': {'status': 'Success'},
+                    'error': "Google hasn't returned any results for this query."}
+        config = json.loads((main.ROOT / 'profile.json').read_text(encoding='utf-8'))['search_portals'][-1]
+        fetch = unittest.mock.Mock(return_value=response)
+        result = sources.portal_search(config, 'fake-key', fetch, main.Job, main.plain)
+        self.assertEqual(result.jobs, [])
+        self.assertIn('Sin coincidencias', result.warnings[0])
+        with patch.object(main, 'fetch', return_value=response):
+            self.assertEqual(main.google_jobs('test query', 'fake-key'), [])
+
+    def test_real_provider_error_is_still_a_failure(self):
+        response = {'error': 'Invalid API key'}
+        with patch.object(main, 'fetch', return_value=response):
+            with self.assertRaises(ValueError):
+                main.google_jobs('test query', 'fake-key')
+        with self.assertRaises(ValueError):
+            sources.portal_search({'query': 'test query'}, 'fake-key', unittest.mock.Mock(return_value=response), main.Job, main.plain)
+
     def setUp(self):
         self.schema = {
             '@type': 'JobPosting', 'title': 'Practicante de desarrollo',
