@@ -4,6 +4,7 @@ from pathlib import Path
 import smtplib
 import tempfile
 import unittest
+from datetime import date, timedelta
 from unittest.mock import patch
 
 import main
@@ -20,6 +21,13 @@ def job(**changes):
 
 
 class MatchingTests(unittest.TestCase):
+    def test_daily_search_budget_and_query_rotation(self):
+        day = date(2026, 12, 1)
+        queries = main.daily_google_queries(PROFILE, day)
+        self.assertEqual(len(queries), 2)
+        self.assertLessEqual(len(PROFILE['search_portals']) + len(queries), 7)
+        self.assertEqual(set(queries + main.daily_google_queries(PROFILE, day + timedelta(days=1))), set(PROFILE['queries']))
+
     def test_reject_unpaid_and_senior(self):
         for change in ({'description': 'Práctica sin remuneración'}, {'description': 'Unpaid internship'},
                        {'title': 'Senior Java developer'}, {'title': 'Practicante de marketing'}):

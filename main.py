@@ -177,6 +177,13 @@ def additional_providers(profile):
     return providers
 
 
+def daily_google_queries(profile, day=None):
+    queries = profile.get('queries', [])
+    count = max(0, min(profile.get('google_jobs_queries_per_run', 2), len(queries)))
+    day = day or datetime.now(BOGOTA).date()
+    return [queries[(day.toordinal() + i) % len(queries)] for i in range(count)]
+
+
 def select(jobs, profile, seen):
     matches = []
     for job in jobs:
@@ -284,7 +291,7 @@ def main():
             from sources import portal_search
             providers += [(c['name'] + ' / índice Google', lambda c=c: portal_search(c, key, fetch, Job, plain))
                           for c in profile.get('search_portals', [])]
-            providers += [(f'Google Jobs consulta {i + 1}', lambda q=q: google_jobs(q, key)) for i, q in enumerate(profile['queries'])]
+            providers += [(f'Google Jobs consulta {i + 1}', lambda q=q: google_jobs(q, key)) for i, q in enumerate(daily_google_queries(profile))]
         else:
             portals = ', '.join(c['name'] for c in profile.get('search_portals', []))
             warnings.append(f'Búsqueda indexada pendiente de SERPAPI_KEY: {portals or "portales adicionales"}. Google Jobs también está pendiente. No se consultaron esas fuentes mediante Google.')

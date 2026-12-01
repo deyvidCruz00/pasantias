@@ -4,6 +4,7 @@
   "max_age_days": 45,
   "skills": ["java", "spring", "python", "flask", "fastapi", "javascript", "node.js", "react", "mysql", "postgresql", "docker", "git", "microservicios"],
   "getonbrd_enabled": true,
+  "google_jobs_queries_per_run": 2,
   "public_boards": [
     {
       "name": "Magneto",
