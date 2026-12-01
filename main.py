@@ -77,12 +77,12 @@ class Job:
         # Dos claves: misma URL y mismo cargo/empresa publicado en otro portal.
         keys = [sha256(canonical(self.url).encode()).hexdigest()]
         if self.company not in ('Empresa por confirmar', 'Empresa no publicada', 'Empresa en el anuncio'):
-            keys.append(sha256(norm(self.company + '|' + self.title).encode()).hexdigest())
+            keys.append(sha256(norm(self.company + '|' + self.title + '|' + self.location).encode()).hexdigest())
         return keys
 
 
 def remotive():
-    jobs = fetch('https://remotive.com/api/remote-jobs?category=software-dev')['jobs']
+    jobs = fetch('https://remotive.com/api/remote-jobs')['jobs']
     return [Job(j['title'], j['company_name'], j['url'], plain(j.get('description')),
                 j.get('candidate_required_location', ''), j.get('salary', ''),
                 j.get('publication_date', ''), 'Remotive', True, j.get('job_type') == 'internship') for j in jobs]
@@ -112,28 +112,22 @@ def google_jobs(query, key):
 
 
 def evaluate(job, profile):
+    from criteria import areas_for, modality, in_region, colombia_eligible
     title, desc, loc = norm(job.title), norm(job.description), norm(job.location)
     all_text = title + ' ' + desc
     if re.search(r'\b(senior|sr\.?|lead|principal|manager|gerente)\b', title):
         return None
-    if not job.internship and not re.search(r'\b(practicante|practica|practicas|pasante|pasantia|aprendiz|intern|internship|trainee)\b', title):
+    areas = areas_for(job.title, job.description)
+    if not areas:
         return None
-    if not re.search(r'\b(software|sistemas|informatica|ciencia de datos|programacion|desarrollo|developer|backend|back.end|full.stack|frontend|engineering)\b', title):
+    if re.search(r'\b(unpaid|non.paid|no remunerad[ao]s?|sin remuneracion|sin pago|ad honorem)\b', all_text):
         return None
-    if 'engineering' in title and not re.search(r'\b(software|backend|frontend|full.stack|java|python|javascript)\b', all_text):
-        return None
-    if re.search(r'\b(unpaid|non.paid|no remunerad[ao]s?|sin remuneracion|sin pago|ad honorem|no remoto|not remote)\b', all_text):
-        return None
-    # No inferir años de experiencia a partir de una mención de la empresa.
-    if re.search(r'(?:minimum|at least|minimo|minima)\s+[2-9]\s+(?:years|anos)\s+(?:of\s+)?(?:experience|experiencia)', desc):
-        return None
-    remote = job.remote or bool(re.search(r'\b(remoto|remote|teletrabajo|desde casa)\b', loc))
-    if not remote or re.search(r'\b(hybrid|hibrid[ao]|presencial|on.site)\b', loc):
-        return None
-    # Una descripción puede mencionar viajes u oficinas: advertir sin inventar compatibilidad.
-    broad = bool(re.search(r'\b(colombia|worldwide|anywhere|global|latam|latin america|south america|america latina)\b', loc))
+    mode = modality(job.title, job.description, job.location, job.remote)
+    broad = colombia_eligible(job.location)
     unknown = not loc or bool(re.fullmatch(r'(remote|remoto|work from home|teletrabajo)', loc.strip()))
-    if not broad and not unknown:
+    if mode == 'onsite' and not in_region(job.location):
+        return None
+    if mode != 'onsite' and not broad and not unknown:
         return None
     if re.search(r'\b(us.only|usa.only|united states only|must (?:reside|be based) in (?:the )?(?:us|uk)|solo (?:mexico|argentina|chile))\b', desc):
         return None
@@ -158,18 +152,28 @@ def evaluate(job, profile):
     notes = ['Vigencia y condiciones pendientes de confirmar en el anuncio original.']
     if 'índice de Google' in job.source:
         notes.append('Preselección basada en título y fragmento indexado; el anuncio completo no fue consultado.')
-    if not broad:
+    if mode == 'remote' and not broad:
         notes.append('Ubicación permitida sin especificar: confirmar que acepten trabajar desde Colombia.')
-    if re.search(r'\b(hybrid|hibrid[ao]|presencial|on.site)\b', desc):
-        notes.append('El texto menciona presencialidad o modalidad híbrida: confirmar antes de postular.')
+    if mode == 'unknown':
+        notes.append('Modalidad no publicada: confirmar si es remota, híbrida o presencial. Si es presencial, solo interesa Bogotá o Boyacá.')
+    if mode == 'hybrid' and not in_region(job.location):
+        notes.append('Modalidad híbrida fuera de Bogotá/Boyacá o con sede sin confirmar: revisar desplazamientos o traslado.')
     if re.search(r'(?:remoto|remote)\s+(?:desde|from)\s+(?:medellin|bogota|cali|barranquilla|bucaramanga)', desc):
         notes.append('El anuncio vincula el trabajo remoto a otra ciudad: confirmar que permita trabajar desde Tunja.')
     if 'convenio' in desc or 'aval' in desc or 'contrato de aprendizaje' in desc:
         notes.append('Revisar aval universitario/convenio o contrato de aprendizaje solicitado.')
     if re.search(r'\b(trainee)\b', title):
         notes.append('Confirmar que este puesto pueda servir como práctica profesional.')
-    return {'job': asdict(job), 'score': len(skills) * 2 + (5 if broad else 0) + (4 if payment else 0),
-            'skills': skills, 'payment': payment or 'Remuneración no publicada', 'paid': bool(payment), 'notes': notes}
+    practice = job.internship or bool(re.search(r'\b(practicante|practicas?|pasante|pasantia|aprendiz|intern|internship|trainee)\b', title))
+    entry = bool(re.search(r'\b(junior|jr|entry.level|sin experiencia|auxiliar|asistente)\b', all_text))
+    if not practice:
+        notes.append('Empleo general: confirmar requisitos de experiencia y si la UPTC permite homologarlo como práctica.')
+    experience = re.search(r'(?:minimum|at least|minimo|minima|experiencia(?: de)?|requiere(?:n)?)\s*(?:de\s*)?(\d+)\s*(?:years|anos)', desc)
+    if experience:
+        notes.append(f'El texto exige o menciona {experience.group(1)} años de experiencia; revisar compatibilidad con tu perfil.')
+    return {'job': asdict(job), 'score': len(skills) * 2 + (20 if practice else 10 if entry else 0) + (4 if payment else 0),
+            'skills': skills, 'payment': payment or 'Remuneración no publicada', 'paid': bool(payment), 'notes': notes,
+            'mode': mode, 'areas': areas, 'level': 'Práctica / pasantía' if practice else 'Inicio profesional' if entry else 'Nivel por confirmar'}
 
 
 def additional_providers(profile):
@@ -190,37 +194,44 @@ def daily_google_queries(profile, day=None):
 def select(jobs, profile, seen):
     matches = []
     for job in jobs:
-        if not safe_url(job.url) or any(key in seen for key in job.keys):
+        already_sent = any(key in seen for key in job.keys)
+        if not safe_url(job.url) or already_sent and not profile.get('include_seen', False):
             continue
         result = evaluate(job, profile)
         if result:
+            result['already_sent'] = already_sent
             matches.append((job, result))
-    matches.sort(key=lambda pair: (pair[1]['paid'], pair[1]['score']), reverse=True)
+    rank = {'remote': 0, 'hybrid': 1, 'onsite': 2, 'unknown': 3}
+    matches.sort(key=lambda pair: (rank[pair[1]['mode']], -pair[1]['score'], pair[1]['already_sent']))
     selected, batch_keys = [], set()
     for job, result in matches:
         if any(key in batch_keys for key in job.keys):
             continue
         selected.append((job, result))
         batch_keys.update(job.keys)
-        if len(selected) >= profile['max_results']:
+        if profile.get('max_results') and len(selected) >= profile['max_results']:
             break
     return selected
 
 
 def render(results, warnings, date):
-    lines = [f'Pasantías remotas — {date}', '',
-             'Perfil: Ingeniería de Sistemas, materias finalizadas, remoto desde Colombia.',
+    lines = [f'Oportunidades de Ingeniería de Sistemas — {date}', '',
+             'Prioridad: remotas, híbridas y presenciales en Bogotá/Boyacá; al final, modalidad por confirmar.',
+             'Incluye prácticas y empleos de áreas afines; remuneración no publicada se señala por oferta.',
              'Selección automática: confirma vigencia, remuneración y elegibilidad antes de postular.', '']
+    new_count = sum(not r.get('already_sent', False) for _, r in results)
+    lines.append(f'Panorama de las fuentes consultadas: {len(results)} coincidencias, {new_count} nuevas y {len(results) - new_count} ya enviadas.')
     if not results:
-        lines.append('Hoy no se encontraron ofertas nuevas que pasaran los filtros en las fuentes disponibles.')
-    for paid, label in ((True, 'Remuneración indicada en el anuncio'), (False, 'Remuneración por confirmar')):
-        group = [r for _, r in results if r['paid'] == paid]
+        lines.append('Hoy no se encontraron coincidencias con los filtros en las fuentes disponibles.')
+    for mode, label in [('remote', '1. Remotas'), ('hybrid', '2. Híbridas'), ('onsite', '3. Presenciales — Bogotá y Boyacá'), ('unknown', '4. Modalidad por confirmar')]:
+        group = [r for _, r in results if r['mode'] == mode]
         if not group:
             continue
         lines.extend(['', label.upper()])
         for result in group:
             j = result['job']
-            lines.extend(['', f"{j['title']} — {j['company']}",
+            lines.extend(['', ('[Ya enviada] ' if result.get('already_sent') else '[Nueva] ') + f"{j['title']} — {j['company']}",
+                          f"Área: {', '.join(result['areas'])} | Nivel: {result['level']}",
                           f"Ubicación anunciada: {j['location'] or 'No especificada'}",
                           f"Pago: {result['payment']}",
                           'Coincidencias: ' + (', '.join(result['skills']) or 'Área y nivel de práctica'),
@@ -263,7 +274,7 @@ def send_email(text, html):
 def save_state(path, seen, results):
     for job, _ in results:
         for key in job.keys:
-            seen[key] = datetime.now(timezone.utc).isoformat()
+            seen.setdefault(key, datetime.now(timezone.utc).isoformat())
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix('.tmp')
     temporary.write_text(json.dumps(seen, indent=2) + '\n', encoding='utf-8')
@@ -318,6 +329,9 @@ def main():
     output.mkdir(exist_ok=True)
     (output / 'resumen.txt').write_text(text, encoding='utf-8')
     (output / 'resumen.html').write_text(html, encoding='utf-8')
+    counts = {mode: sum(r['mode'] == mode for _, r in results) for mode in ('remote', 'hybrid', 'onsite', 'unknown')}
+    (output / 'resumen.json').write_text(json.dumps({'counts': counts, 'offers': [r for _, r in results]}, ensure_ascii=False, indent=2), encoding='utf-8')
+    print('Distribución por modalidad: ' + json.dumps(counts))
     if args.send:
         send_email(text, html)
         save_state(path, seen, results)

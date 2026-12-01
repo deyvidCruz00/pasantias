@@ -33,9 +33,9 @@ class MatchingTests(unittest.TestCase):
                        {'title': 'Senior Java developer'}, {'title': 'Practicante de marketing'}):
             self.assertIsNone(main.evaluate(job(**change), PROFILE))
 
-    def test_foreign_only_and_hybrid_are_not_remote_colombia(self):
+    def test_foreign_only_jobs_are_not_colombia(self):
         for change in ({'location': 'United States'}, {'location': 'Germany, Remote'},
-                       {'location': 'Bogotá, híbrido'}, {'description': 'Must reside in the US'}):
+                       {'description': 'Must reside in the US'}):
             self.assertIsNone(main.evaluate(job(**change), PROFILE))
 
     def test_unknown_location_and_salary_are_not_presented_as_confirmed(self):
@@ -45,17 +45,20 @@ class MatchingTests(unittest.TestCase):
 
     def test_old_ads_rejected(self):
         self.assertIsNone(main.evaluate(job(published='2020-01-01'), PROFILE))
-        self.assertIsNone(main.evaluate(job(published='hace 2 meses'), PROFILE))
+        self.assertIsNone(main.evaluate(job(published='hace 4 meses'), PROFILE))
+        self.assertIsNotNone(main.evaluate(job(published='hace 2 meses'), PROFILE))
 
     def test_duplicate_tracking_parameters_and_cross_source(self):
         a = job(url='https://example.com/1?utm_source=feed')
         b = job(url='https://other.com/vacancy')
         self.assertEqual(len(main.select([a, b], PROFILE, {})), 1)
         seen = {key: 'today' for key in a.keys}
-        self.assertEqual(main.select([b], PROFILE, seen), [])
+        self.assertEqual(main.select([b], dict(PROFILE, include_seen=False), seen), [])
+        panorama = main.select([b], PROFILE, seen)
+        self.assertTrue(panorama[0][1]['already_sent'])
 
     def test_notified_only_does_not_drop_overflow(self):
-        small = dict(PROFILE, max_results=1)
+        small = dict(PROFILE, max_results=1, include_seen=False)
         jobs = [job(company='A', url='https://example.com/a'), job(company='B', url='https://example.com/b')]
         first = main.select(jobs, small, {})
         with tempfile.TemporaryDirectory() as directory:

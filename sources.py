@@ -73,7 +73,7 @@ def names(value):
     if isinstance(value, list):
         return [n for item in value for n in names(item)]
     if isinstance(value, dict):
-        return names(value.get('name') or value.get('address') or value.get('addressCountry') or '')
+        return [n for key in ('name', 'address', 'addressLocality', 'addressRegion', 'addressCountry') for n in names(value.get(key))]
     country = {'CO': 'Colombia', 'US': 'United States', 'CL': 'Chile', 'MX': 'México'}
     return [country.get(str(value), str(value))] if value else []
 
@@ -94,7 +94,7 @@ def schema_job(data, url, source, make_job, plain):
         except ValueError:
             pass
     remote = 'TELECOMMUTE' in data.get('jobLocationType', '')
-    countries = names(data.get('applicantLocationRequirements') or data.get('jobLocation'))
+    countries = names(data.get('jobLocation')) + names(data.get('applicantLocationRequirements'))
     location = ', '.join(dict.fromkeys(countries))
     if not location and remote:
         location = 'Remote'
@@ -117,9 +117,9 @@ def schema_job(data, url, source, make_job, plain):
 
 
 def interesting(url):
+    from criteria import areas_for
     text = normalized(url)
-    return (any(w in text for w in ('practic', 'pasante', 'pasant', 'aprendiz', 'intern', 'trainee'))
-            and any(w in text for w in ('sistemas', 'software', 'desarrollo', 'backend', 'frontend', 'informatica', 'datos', 'programacion')))
+    return bool(areas_for(text.replace('-', ' '), ''))
 
 
 def public_board(config, make_job, plain):
@@ -143,7 +143,8 @@ def public_board(config, make_job, plain):
     if not successful_lists:
         raise ValueError('Ningún listado disponible')
     details, failed = 0, 0
-    for url in list(dict.fromkeys(links))[:config.get('max_details', 8)]:
+    links = sorted(dict.fromkeys(links), key=lambda u: not any(w in normalized(u) for w in ('practic', 'pasante', 'aprendiz', 'junior', 'trainee')))
+    for url in links[:config.get('max_details', 8)]:
         try:
             page = Page()
             page.feed(request(url))
@@ -167,8 +168,10 @@ def public_board(config, make_job, plain):
 
 
 def getonbrd(make_job, plain):
+    from criteria import infer_location
+    query = 'practicante' if datetime.now(timezone.utc).day % 2 else 'junior'
     response = request('https://www.getonbrd.com/api/v0/search/jobs?' + urlencode(
-        {'query': 'practicante', 'per_page': 30, 'page': 1}), as_json=True)
+        {'query': query, 'per_page': 30, 'page': 1}), as_json=True)
     if not isinstance(response.get('data'), list):
         raise ValueError('Respuesta no reconocida')
     result = SourceResult()
@@ -179,7 +182,12 @@ def getonbrd(make_job, plain):
         if urlsplit(url).hostname not in ('www.getonbrd.com', 'getonbrd.com'):
             continue
         remote = bool(a.get('remote')) and a.get('remote_modality') not in ('hybrid', 'no_remote')
-        location = ', '.join(a.get('countries') or [])
+        description = plain(' '.join(a.get(key) or '' for key in ('description', 'functions', 'desirable', 'benefits')))
+        location = ', '.join(dict.fromkeys((a.get('countries') or []) + ([infer_location(description)] if infer_location(description) else [])))
+        if a.get('remote_modality') == 'hybrid':
+            location += ', híbrido'
+        elif a.get('remote_modality') == 'no_remote':
+            location += ', presencial'
         if not location:
             location = a.get('remote_zone') or 'Remote'
         company_id = a.get('company', {}).get('data', {}).get('id')
@@ -190,16 +198,16 @@ def getonbrd(make_job, plain):
         if a.get('currency') and a.get('min_salary'):
             salary = f"{a['currency']} {a['min_salary']}–{a.get('max_salary') or a['min_salary']} (periodicidad por confirmar)"
         result.jobs.append(make_job(a.get('title', ''), companies.get(str(company_id)) or 'Empresa en el anuncio', url,
-                                  plain(' '.join(a.get(key) or '' for key in ('description', 'functions', 'desirable', 'benefits'))),
+                                  description,
                                   location, salary, date, 'Get on Board', remote))
-    result.warnings.append('Una página de resultados para practicante; no cubre todo Get on Board.')
+    result.warnings.append(f'Una página para {query}; alterna practicante/junior por día y no cubre todo Get on Board.')
     return result
 
 
 def portal_search(config, key, fetch, make_job, plain):
+    from criteria import infer_location
     response = fetch('https://serpapi.com/search.json?' + urlencode({
-        'engine': 'google', 'q': config['query'], 'gl': 'co', 'hl': 'es', 'api_key': key,
-        'tbs': 'qdr:m'}))
+        'engine': 'google', 'q': config['query'], 'gl': 'co', 'hl': 'es', 'api_key': key}))
     if response.get('error'):
         if (response.get('search_metadata', {}).get('status') == 'Success'
                 and response['error'] == "Google hasn't returned any results for this query."):
@@ -217,8 +225,8 @@ def portal_search(config, key, fetch, make_job, plain):
         title = plain(row.get('title', ''))
         text = normalized(title + ' ' + snippet)
         # No inferir la modalidad ni el país a partir de la consulta realizada.
-        remote = bool(re.search(r'\b(remoto|remote|teletrabajo|desde casa)\b', text))
-        location = 'Colombia' if re.search(r'\bcolombia\b', text) else 'Remote'
+        remote = bool(re.search(r'\b(remoto|remote|teletrabajo|desde casa)\b', text)) and not bool(re.search(r'\b(no remoto|not remote)\b', text))
+        location = infer_location(title + ' ' + snippet)
         company = 'Empresa por confirmar'
         result.jobs.append(make_job(title, company, url, snippet, location, '', row.get('date', ''),
                                     config['name'] + ' (índice de Google vía SerpApi)', remote))
