@@ -122,7 +122,7 @@ def interesting(url):
     return bool(areas_for(text.replace('-', ' '), ''))
 
 
-def public_board(config, make_job, plain):
+def public_board(config, make_job, plain, *, match_link=interesting):
     result = SourceResult()
     links, successful_lists = [], 0
     domain = config['domain']
@@ -137,7 +137,7 @@ def public_board(config, make_job, plain):
                 continue
             successful_lists += 1
             links.extend(link for link in candidates if urlsplit(link).hostname == domain
-                         and config['detail_path'] in urlsplit(link).path and interesting(link))
+                         and config['detail_path'] in urlsplit(link).path and match_link(link))
         except (HTTPError, URLError, OSError, ValueError):
             result.warnings.append('Un listado no estuvo disponible.')
     if not successful_lists:

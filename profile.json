@@ -28,7 +28,7 @@
     "power bi"
   ],
   "getonbrd_enabled": true,
-  "google_jobs_queries_per_run": 2,
+  "google_jobs_queries_per_run": 1,
   "public_boards": [
     {
       "name": "Magneto",
@@ -113,9 +113,9 @@
     }
   ],
   "queries": [
-    "practicante junior sistemas soporte datos QA seguridad remoto Colombia",
-    "practicante junior ingenieria sistemas hibrido presencial Bogota Boyaca",
-    "pasante aprendiz ingenieria sistemas informatica soporte redes Tunja Duitama Sogamoso Bogota"
+    "practicante de sistemas remoto Colombia",
+    "practicante de tecnología Bogotá",
+    "soporte TI junior Boyacá"
   ],
   "include_seen": true
 }

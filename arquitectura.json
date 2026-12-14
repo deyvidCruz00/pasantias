@@ -1,0 +1,29 @@
+{
+  "queries": [
+    ["practicante de arquitectura remoto Colombia", "architecture intern remote Latin America", "prácticas BIM remoto Colombia"],
+    ["practicante de arquitectura Boyacá", "pasante arquitectura Tunja", "prácticas arquitectura Duitama Sogamoso"]
+  ],
+  "boards": [
+    {
+      "name": "El Empleo",
+      "domain": "www.elempleo.com",
+      "detail_path": "/co/ofertas-trabajo/",
+      "max_details": 10,
+      "listings": [
+        "https://www.elempleo.com/co/ofertas-empleo/trabajo-arquitecto-practicante",
+        "https://www.elempleo.com/co/ofertas-empleo/trabajo-practicante-de-arquitectura"
+      ]
+    },
+    {
+      "name": "Magneto",
+      "domain": "www.magneto365.com",
+      "detail_path": "/co/empleos/",
+      "max_details": 10,
+      "listings": [
+        "https://www.magneto365.com/co/trabajos/ofertas-empleo-de-tecnico-arquitectura",
+        "https://www.magneto365.com/co/trabajos/practicas-ingenieria-civil",
+        "https://www.magneto365.com/co/trabajos/ofertas-empleo-de-practicante"
+      ]
+    }
+  ]
+}

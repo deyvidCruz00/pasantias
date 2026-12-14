@@ -24,9 +24,17 @@ class MatchingTests(unittest.TestCase):
     def test_daily_search_budget_and_query_rotation(self):
         day = date(2026, 12, 1)
         queries = main.daily_google_queries(PROFILE, day)
-        self.assertEqual(len(queries), 2)
-        self.assertLessEqual(len(PROFILE['search_portals']) + len(queries), 7)
-        self.assertEqual(set(queries + main.daily_google_queries(PROFILE, day + timedelta(days=1))), set(PROFILE['queries']))
+        arch = json.loads((main.ROOT / 'arquitectura.json').read_text(encoding='utf-8'))
+        portals, searches = set(), set()
+        for n in range(31):
+            current = day + timedelta(days=n)
+            active = main.daily_portals(PROFILE, current)
+            queries = main.daily_google_queries(PROFILE, current)
+            self.assertLessEqual(len(active) + len(queries) + len(arch['queries']), 7)
+            portals.update(p['name'] for p in active)
+            searches.update(queries)
+        self.assertEqual(searches, set(PROFILE['queries']))
+        self.assertEqual(portals, {p['name'] for p in PROFILE['search_portals']})
 
     def test_reject_unpaid_and_senior(self):
         for change in ({'description': 'Práctica sin remuneración'}, {'description': 'Unpaid internship'},

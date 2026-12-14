@@ -88,9 +88,11 @@ def remotive():
                 j.get('publication_date', ''), 'Remotive', True, j.get('job_type') == 'internship') for j in jobs]
 
 
-def google_jobs(query, key):
-    response = fetch('https://serpapi.com/search.json?' + urlencode({
-        'engine': 'google_jobs', 'q': query, 'gl': 'co', 'hl': 'es', 'api_key': key}))
+def google_jobs(query, key, *, location=None):
+    params = {'engine': 'google_jobs', 'q': query, 'gl': 'co', 'hl': 'es', 'api_key': key}
+    if location:
+        params['location'] = location
+    response = fetch('https://serpapi.com/search.json?' + urlencode(params))
     if response.get('error'):
         if (response.get('search_metadata', {}).get('status') == 'Success'
                 and response['error'] == "Google hasn't returned any results for this query."):
@@ -191,6 +193,13 @@ def daily_google_queries(profile, day=None):
     return [queries[(day.toordinal() + i) % len(queries)] for i in range(count)]
 
 
+def daily_portals(profile, day=None):
+    # Estos dos portales también se consultan directamente todos los días.
+    day = day or datetime.now(BOGOTA).date()
+    skip = ('Magneto', 'El Empleo')[day.toordinal() % 2]
+    return [p for p in profile.get('search_portals', []) if p['name'] != skip]
+
+
 def select(jobs, profile, seen):
     matches = []
     for job in jobs:
@@ -247,12 +256,12 @@ def render(results, warnings, date):
     return text, html
 
 
-def send_email(text, html):
-    required = ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASSWORD', 'MAIL_TO']
+def send_email(text, html, *, recipient_var='MAIL_TO'):
+    required = ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASSWORD', recipient_var]
     missing = [name for name in required if not os.environ.get(name)]
     if missing:
         raise ValueError('Faltan variables: ' + ', '.join(missing))
-    recipients = [s.strip() for s in os.environ['MAIL_TO'].split(',') if s.strip()]
+    recipients = [s.strip() for s in os.environ[recipient_var].split(',') if s.strip()]
     msg = EmailMessage()
     msg['Subject'] = text.splitlines()[0]
     msg['From'] = os.environ.get('MAIL_FROM') or os.environ['SMTP_USER']
@@ -304,7 +313,7 @@ def main():
         if key:
             from sources import portal_search
             providers += [(c['name'] + ' / índice Google', lambda c=c: portal_search(c, key, fetch, Job, plain))
-                          for c in profile.get('search_portals', [])]
+                          for c in daily_portals(profile)]
             providers += [(f'Google Jobs consulta {i + 1}', lambda q=q: google_jobs(q, key)) for i, q in enumerate(daily_google_queries(profile))]
         else:
             portals = ', '.join(c['name'] for c in profile.get('search_portals', []))

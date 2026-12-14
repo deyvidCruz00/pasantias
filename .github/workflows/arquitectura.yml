@@ -1,0 +1,53 @@
+name: Pasantías de Arquitectura
+
+on:
+  schedule:
+    - cron: '15 13 * * *' # 08:15 en Colombia
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pasantias-diarias
+  cancel-in-progress: false
+
+jobs:
+  arquitectura:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Verificar filtros y separación de destinatarios
+        run: python -m unittest discover -s tests -q
+      - name: Buscar pasantías y avisar si hay novedades
+        env:
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          MAIL_FROM: ${{ secrets.MAIL_FROM }}
+          ARCHITECTURE_MAIL_TO: ${{ secrets.ARCHITECTURE_MAIL_TO }}
+          SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
+        run: python arquitectura.py --send
+      - name: Registrar solo las pasantías enviadas
+        run: |
+          if [ -f data/arquitectura.json ]; then
+            git add data/arquitectura.json
+            if ! git diff --cached --quiet; then
+              git -c user.name=pasantias-bot -c user.email=pasantias-bot@users.noreply.github.com commit -m "Registrar pasantías de Arquitectura [skip ci]"
+              git pull --rebase origin "${{ github.event.repository.default_branch }}"
+              git push
+            fi
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: resumen-arquitectura
+          path: output/arquitectura/
+          if-no-files-found: ignore
+          retention-days: 14
